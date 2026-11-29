@@ -1,0 +1,80 @@
+name: Gerar APK
+
+# Roda sozinho a cada envio para o GitHub (e também pelo botão "Run workflow").
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      # Opcional: só usados se você cadastrar a chave de assinatura em
+      # Settings > Secrets and variables > Actions (veja o LEIA-ME).
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar dependências
+        run: npm install
+
+      - name: Criar projeto Android, ícones e sincronizar
+        run: |
+          npx cap add android
+          npx capacitor-assets generate --android
+          npx cap sync android
+
+      - name: Horizontal, vibração e número da versão
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's|<activity|<activity android:screenOrientation="sensorLandscape"|' $M
+          sed -i 's|<application|<uses-permission android:name="android.permission.VIBRATE" />\n    <application|' $M
+          G=android/app/build.gradle
+          sed -i "s/versionCode 1$/versionCode ${GITHUB_RUN_NUMBER}/" $G
+          sed -i "s/versionName \"1.0\"/versionName \"1.0.${GITHUB_RUN_NUMBER}\"/" $G
+          grep -n "versionCode\|versionName" $G
+
+      - name: Compilar APK de teste
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../LabirintoMedieval-teste.apk
+
+      - name: Compilar versão assinada (APK + AAB para a Play Store)
+        if: env.KEYSTORE_BASE64 != ''
+        working-directory: android
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/chave.jks"
+          ./gradlew assembleRelease bundleRelease --no-daemon
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$BT/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/alinhado.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/chave.jks" --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD --out ../LabirintoMedieval.apk "$RUNNER_TEMP/alinhado.apk"
+          jarsigner -keystore "$RUNNER_TEMP/chave.jks" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" app/build/outputs/bundle/release/app-release.aab "$KEY_ALIAS"
+          cp app/build/outputs/bundle/release/app-release.aab ../LabirintoMedieval.aab
+          rm -f "$RUNNER_TEMP/chave.jks"
+
+      - name: Publicar arquivos para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: LabirintoMedieval
+          path: |
+            LabirintoMedieval-teste.apk
+            LabirintoMedieval.apk
+            LabirintoMedieval.aab
+          if-no-files-found: warn

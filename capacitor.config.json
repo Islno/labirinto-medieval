@@ -1,0 +1,9 @@
+{
+  "appId": "br.com.labirintomedieval.jogo",
+  "appName": "Labirinto Medieval",
+  "webDir": "www",
+  "backgroundColor": "#0d0a13",
+  "android": {
+    "backgroundColor": "#0d0a13"
+  }
+}
